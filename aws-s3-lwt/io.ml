@@ -166,7 +166,6 @@ module Net = struct
     | _ -> Deferred.Or_error.fail (Failure ("Failed to resolve host: " ^ host))
 
   let connect ?connect_timeout_ms ~inet ~host ~port ~scheme () =
-    ignore connect_timeout_ms;
     let domain : Lwt_unix.socket_domain =
       match inet with
       | `V4 -> PF_INET
