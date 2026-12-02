@@ -75,10 +75,10 @@ module Pipe = struct
     match Queue.length writer.queue = 0 && writer.closed with
     | true -> Lwt.return ()
     | false ->
-    let waiter, wakeup = Lwt.wait () in
-    Queue.add (Flush wakeup) writer.queue;
-    if Queue.length writer.queue = 1 then Lwt_condition.signal writer.cond ();
-    waiter
+      let waiter, wakeup = Lwt.wait () in
+      Queue.add (Flush wakeup) writer.queue;
+      if Queue.length writer.queue = 1 then Lwt_condition.signal writer.cond ();
+      waiter
 
   let close (writer : 'a writer) =
     writer.closed <- true;
@@ -186,8 +186,8 @@ module Net = struct
         Conduit_lwt_unix.connect ~ctx endp
       in
       match connect_timeout_ms with
-        | Some ms -> Lwt_unix.with_timeout (float ms /. 1000.) f
-        | None -> f ()
+      | Some ms -> Lwt_unix.with_timeout (float ms /. 1000.) f
+      | None -> f ()
     in
     connect () >>= fun (_flow, ic, oc) ->
 
