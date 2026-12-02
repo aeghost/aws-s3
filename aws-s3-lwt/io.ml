@@ -1,4 +1,8 @@
 open Lwt.Infix
+
+let context_key = Lwt.new_key ()
+let with_context ctx f = Lwt.with_value context_key (Some ctx) f
+
 module Deferred = struct
   type 'a t = 'a Lwt.t
 
@@ -175,7 +179,13 @@ module Net = struct
       | `Https -> `TLS (`Hostname host, `IP addr, `Port port)
     in
     let connect () =
-      let f () = Conduit_lwt_unix.connect ~ctx:(Lazy.force Conduit_lwt_unix.default_ctx) endp in
+      let f () =
+        let ctx = match Lwt.get context_key with
+          | Some ctx -> ctx
+          | None -> Lazy.force Conduit_lwt_unix.default_ctx
+        in
+        Conduit_lwt_unix.connect ~ctx endp
+      in
       match connect_timeout_ms with
         | Some ms -> Lwt_unix.with_timeout (float ms /. 1000.) f
         | None -> f ()
