@@ -194,13 +194,27 @@ module Net = struct
 
     (*  Lwt_io.input_channel *)
     let reader, input = Pipe.create () in
+    let output, writer = Pipe.create () in
+    let wake_error waiter exn =
+      try Lwt.wakeup_later_exn waiter exn with Invalid_argument _ -> ()
+    in
+    let fail_output exn =
+      Queue.iter (function Pipe.Flush waiter -> wake_error waiter exn | Pipe.Data _ -> ())
+        output.Pipe.queue;
+      Queue.clear output.Pipe.queue;
+      Pipe.close writer
+    in
     let buffer_size = Lwt_io.buffer_size ic in
     let catch_result f = Lwt.catch (fun () -> Lwt_result.ok (f ())) Lwt_result.fail in
     let rec read () =
       catch_result (fun () -> Lwt_io.read ~count:buffer_size ic) >>= fun data ->
       match input.Pipe.closed, data with
-      | _, Ok ""
-      | _, Error _ ->
+      | _, Ok "" ->
+        fail_output End_of_file;
+        Pipe.close input;
+        Lwt.return ()
+      | _, Error exn ->
+        fail_output exn;
         Pipe.close input;
         Lwt.return ()
       | true, _ ->
@@ -211,16 +225,19 @@ module Net = struct
     in
     (* We close input and output when input is closed *)
     Lwt.async (fun () -> Pipe.closed reader >>= fun () ->
-                Lwt_io.close oc >>= fun () -> Lwt_io.close ic);
+                Lwt.catch
+                  (fun () -> Lwt.join [Lwt_io.abort oc; Lwt_io.abort ic])
+                  (fun _ -> Lwt.return_unit));
     Lwt.async read;
-
-    let output, writer = Pipe.create () in
 
     let rec write () =
       match Queue.take output.Pipe.queue with
       | Flush waiter ->
-        Lwt_io.flush oc >>= fun () ->
-        Lwt.wakeup_later waiter ();
+        Lwt.catch
+          (fun () -> Lwt_io.flush oc >>= fun () ->
+            (try Lwt.wakeup_later waiter () with Invalid_argument _ -> ());
+            Lwt.return_unit)
+          (fun exn -> wake_error waiter exn; Lwt.fail exn) >>= fun () ->
         write ()
       | Data data ->
         Lwt_io.write oc data >>= fun () ->
@@ -231,6 +248,11 @@ module Net = struct
         Lwt_condition.wait output.Pipe.cond >>= fun () ->
         write ()
     in
-    Lwt.async write;
+    Lwt.async (fun () ->
+        Lwt.catch write (fun exn ->
+            fail_output exn;
+            Pipe.close input;
+            Lwt.return_unit
+          ));
     Deferred.Or_error.return (reader, writer)
 end
